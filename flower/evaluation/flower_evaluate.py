@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import sys
 import time
+from typing import Any
 
 from omegaconf import OmegaConf
 
@@ -23,6 +24,123 @@ from flower.evaluation.utils import get_default_mode_and_env, get_env_state_for_
 from flower.rollout.rollout_video import RolloutVideo
 
 logger = logging.getLogger(__name__)
+_DEBUG_BREAKPOINT_TRIGGERED = False
+EXPECTED_NUM_SAMPLING_STEPS = 4
+EXPECTED_MULTISTEP = 10
+
+
+def _maybe_debug_pause_with_image(obs: Any, cfg) -> None:
+    """When debug mode is enabled, save the current observation image and drop into pdb once."""
+    global _DEBUG_BREAKPOINT_TRIGGERED
+    if not getattr(cfg, "debug", False) or _DEBUG_BREAKPOINT_TRIGGERED:
+        return
+
+    _DEBUG_BREAKPOINT_TRIGGERED = True
+
+    save_path = Path.cwd() / "debug_input_image.png"
+    try:
+        import torch
+        from torchvision.utils import save_image
+    except ImportError as exc:
+        print(f"[debug] Skipping debug image save (missing dependency): {exc}")
+    else:
+        rgb_static = None
+        if isinstance(obs, dict):
+            rgb_obs = obs.get("rgb_obs", {})
+            if isinstance(rgb_obs, dict):
+                rgb_static = rgb_obs.get("rgb_static")
+        if rgb_static is None:
+            print("[debug] Skipping debug image save (rgb_static not in observation).")
+        else:
+            tensor = torch.as_tensor(rgb_static).detach()
+            if tensor.ndim == 3:
+                tensor = tensor.unsqueeze(0)
+            tensor = tensor.float().cpu()
+            mean = torch.tensor([0.48145466, 0.4578275, 0.40821073]).view(1, 3, 1, 1)
+            std = torch.tensor([0.26862954, 0.26130258, 0.27577711]).view(1, 3, 1, 1)
+            unnormalized = tensor * std + mean
+            unnormalized = unnormalized.clamp(0.0, 1.0)
+            save_image(unnormalized, save_path)
+            print(f"[debug] Saved debug observation to {save_path}")
+
+    import pdb  # Lazy import to avoid overhead when debug is disabled
+    pdb.set_trace()
+
+
+def _validate_sampling_hyperparams(cfg) -> None:
+    """Ensure evaluation sampling hyperparameters match the trained model defaults."""
+    num_steps = getattr(cfg, "num_sampling_steps", None)
+    multistep = getattr(cfg, "multistep", None)
+
+    if num_steps not in (None, EXPECTED_NUM_SAMPLING_STEPS):
+        raise ValueError(
+            f"Evaluation config uses num_sampling_steps={num_steps}, "
+            f"but the trained model expects {EXPECTED_NUM_SAMPLING_STEPS}. "
+            "Update the config or adjust the expectation if the training setup changed."
+        )
+
+
+def _to_numpy(array_like):
+    """Best-effort conversion of tensors or lists to numpy arrays."""
+    if array_like is None:
+        return None
+    try:
+        import torch
+        if isinstance(array_like, torch.Tensor):
+            return array_like.detach().cpu().numpy()
+    except ImportError:
+        pass
+    if hasattr(array_like, "detach") and hasattr(array_like, "cpu"):
+        return array_like.detach().cpu().numpy()
+    if isinstance(array_like, np.ndarray):
+        return array_like
+    try:
+        return np.asarray(array_like)
+    except Exception:
+        return None
+
+
+def _summarize_numeric(array_like):
+    """Return shape/min/max/mean summary for numeric arrays."""
+    arr = _to_numpy(array_like)
+    if arr is None:
+        return None
+    summary = {
+        "shape": list(arr.shape),
+        "min": float(arr.min()) if arr.size else None,
+        "max": float(arr.max()) if arr.size else None,
+        "mean": float(arr.mean()) if arr.size else None,
+    }
+    return summary
+
+
+def _log_observation_summary(obs, prefix="obs"):
+    if not isinstance(obs, dict):
+        logger.info("[io] %s: non-dict observation (%s)", prefix, type(obs))
+        return
+    rgb_obs = obs.get("rgb_obs", {})
+    if isinstance(rgb_obs, dict):
+        for cam_name, tensor in rgb_obs.items():
+            summary = _summarize_numeric(tensor)
+            if summary:
+                logger.info("[io] %s.rgb_obs[%s]: %s", prefix, cam_name, summary)
+    state_obs = obs.get("state_obs", {})
+    if isinstance(state_obs, dict):
+        for key, value in state_obs.items():
+            summary = _summarize_numeric(value)
+            if summary:
+                logger.info("[io] %s.state_obs[%s]: %s", prefix, key, summary)
+    proprio = obs.get("robot_obs")
+    if proprio is not None:
+        summary = _summarize_numeric(proprio)
+        if summary:
+            logger.info("[io] %s.robot_obs: %s", prefix, summary)
+
+
+def _log_action_summary(step, action):
+    summary = _summarize_numeric(action)
+    if summary:
+        logger.info("[io] step=%d action: %s", step, summary)
 
 
 def get_video_tag(i):
@@ -92,7 +210,16 @@ def print_and_save(total_results, plan_dicts, cfg, log_dir=None):
             print(f"{task}: {cnt_success[task]} / {total[task]} |  SR: {cnt_success[task] / total[task] * 100:.1f}%")
 
         data = {"avg_seq_len": avg_seq_len, "chain_sr": chain_sr, "task_info": task_info}
-        wandb.log({"avrg_performance/avg_seq_len": avg_seq_len, "avrg_performance/chain_sr": chain_sr, "detailed_metrics/task_info": task_info})
+        # Only log to WandB if enabled and initialized
+        try:
+            if getattr(cfg, "log_wandb", False) and getattr(wandb, "run", None) is not None:
+                wandb.log({
+                    "avrg_performance/avg_seq_len": avg_seq_len,
+                    "avrg_performance/chain_sr": chain_sr,
+                    "detailed_metrics/task_info": task_info,
+                })
+        except Exception as e:
+            logger.warning(f"Skipping wandb.log due to: {e}")
         current_data[epoch] = data
 
         print()
@@ -186,18 +313,27 @@ def rollout(env, model, task_oracle, cfg, subtask, lang_embeddings, val_annotati
         print(f"{subtask} ", end="")
         time.sleep(0.5)
     obs = env.get_obs()
+    _maybe_debug_pause_with_image(obs, cfg)
     # get lang annotation for subtask
     lang_annotation = val_annotations[subtask][0]
     # get language goal embedding
     # goal = lang_embeddings.get_lang_goal(lang_annotation)
     goal = {}
     goal['lang_text'] = val_annotations[subtask][0]
+    if cfg.log_io:
+        goal_text = goal.get("lang_text") if isinstance(goal, dict) else goal
+        logger.info("[io] Starting rollout for subtask='%s' goal='%s'", subtask, goal_text)
+        _log_observation_summary(obs, prefix="obs_init")
     model.reset()
     start_info = env.get_info()
 
     for step in range(cfg.ep_len):
         action = model.step(obs, goal)
+        if cfg.log_io:
+            _log_action_summary(step, action)
         obs, _, _, current_info = env.step(action)
+        if cfg.log_io:
+            _log_observation_summary(obs, prefix=f"obs_step{step+1}")
         if cfg.debug:
             img = env.render(mode="rgb_array")
             join_vis_lang(img, lang_annotation)
@@ -220,9 +356,11 @@ def rollout(env, model, task_oracle, cfg, subtask, lang_embeddings, val_annotati
     return False
 
 
-@hydra.main(config_path="../../conf", config_name="eval_calvin")
+@hydra.main(config_path="../../conf", config_name="eval_calvin_working", version_base=None)
 def main(cfg):
     log_wandb = cfg.log_wandb
+    _validate_sampling_hyperparams(cfg)
+    logger.setLevel(logging.INFO if cfg.log_io else logging.getLogger().level)
     # torch.cuda.set_device(cfg.device)
     seed_everything(0, workers=True) 
     lang_embeddings = None
@@ -249,9 +387,17 @@ def main(cfg):
         model.multistep = cfg.multistep
     print(model.num_sampling_steps, model.multistep)
 
+    # Using relative actions with CALVIN format (no action bounds needed)
+    print("Using CALVIN relative action format with proper scaling")
+
     model.eval()
 
-    log_dir = get_log_dir(cfg.log_dir)
+    # Force use of configured log_dir instead of Hydra's automatic output directory
+    log_dir = Path(cfg.log_dir)
+    os.makedirs(log_dir, exist_ok=True)
+    log_dir = log_dir / "logs" / time.strftime("%Y-%m-%d_%H-%M-%S")
+    os.makedirs(log_dir, exist_ok=False)
+    print(f"logging to {log_dir}")
     if log_wandb:
         os.makedirs(log_dir / "wandb", exist_ok=False)
         run = wandb.init(

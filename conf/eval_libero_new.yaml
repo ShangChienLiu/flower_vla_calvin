@@ -1,0 +1,38 @@
+# @package _global_
+# Libero Model Evaluation Template
+# Usage: Replace {TRAIN_FOLDER} and {CHECKPOINT} with actual paths
+
+defaults:
+  - eval_libero
+  - _self_
+
+eval_cfg_overwrite:
+  datamodule:
+    datasets:
+      lang_dataset:
+        lang_folder: lang_annotations
+  model:
+    num_sampling_steps: 4
+
+task_embedding_format: clip
+log_dir: /homeL/1sliu/dataHDD/1sliu/flower_vla_calvin/flower/logs/evaluation/libero/
+dataset_path: /dataHDD/1sliu/1sliu/flower_vla_calvin/LIBERO/libero/libero/../datasets
+
+# Path to the trained model - REPLACE THESE PATHS
+train_folder: {TRAIN_FOLDER}
+checkpoint: {CHECKPOINT}
+device: 1  # GPU device (0 or 1)
+num_videos: 0  # No videos for faster evaluation
+debug: False
+
+log_wandb: True
+wandb_entity: shangchi-carnegie-mellon-university
+
+# Evaluation parameters
+num_sequences: 50  # Number of sequences to evaluate
+max_steps: 520
+n_eval: 20
+num_sampling_steps: 4
+multistep: 10
+
+benchmark_name: libero_10

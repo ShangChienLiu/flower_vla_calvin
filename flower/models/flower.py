@@ -63,6 +63,12 @@ class FLOWERVLA(pl.LightningModule):
         use_proprio: bool = False,
         return_act_chunk: bool = False,
         
+        # Relative action scaling (CALVIN)
+        use_relative_action_scaling: bool = True,
+        pos_scale: float = 50.0,
+        rot_scale: float = 20.0,
+        gripper_scale: float = 1.0,
+        
         # DiT Configuration
         sampling_type: str = 'ln',
         dit_dim: int = 512,
@@ -119,6 +125,12 @@ class FLOWERVLA(pl.LightningModule):
             num_sampling_steps=num_sampling_steps,
         )
         self.target_modality = "actions"
+        
+        # Relative action scaling controls
+        self.use_relative_action_scaling = use_relative_action_scaling
+        self.pos_scale = pos_scale
+        self.rot_scale = rot_scale
+        self.gripper_scale = gripper_scale
         # Setup VLM and core components
         self._setup_vlm(vlm_path, freeze_vision_tower, freeze_florence)
         hidden_dim = self.vlm.config.text_config.d_model
@@ -854,11 +866,60 @@ class FLOWERVLA(pl.LightningModule):
             # Return whole chunk for ALOHA setups
             current_action = self.pred_action_seq
             
+        # Optionally scale relative actions for CALVIN format
+        if self.use_relative_action_scaling:
+            current_action = self._scale_relative_actions(current_action)
+            
         self.rollout_step_counter += 1
         if self.rollout_step_counter == self.multistep:
             self.rollout_step_counter = 0
         
         return current_action
+
+    def _scale_relative_actions(self, actions: torch.Tensor) -> torch.Tensor:
+        """
+        Scale relative actions according to CALVIN format and configured scales.
+        
+        Args:
+            actions: Actions in [-1, 1] range (model output)
+            
+        Returns:
+            Scaled relative actions for CALVIN environment
+        """
+        # CALVIN relative action scaling:
+        # Position (first 3): multiply by self.pos_scale
+        # Orientation (next 3): multiply by self.rot_scale
+        # Gripper (last 1): multiply by self.gripper_scale
+        
+        scaled_actions = actions.clone()
+        
+        # Scale position (x, y, z)
+        scaled_actions[..., :3] = actions[..., :3] * float(self.pos_scale)
+        
+        # Scale orientation (euler_x, euler_y, euler_z)
+        scaled_actions[..., 3:6] = actions[..., 3:6] * float(self.rot_scale)
+        
+        # Scale gripper action (last dimension)
+        if scaled_actions.shape[-1] >= 7:
+            scaled_actions[..., 6] = actions[..., 6] * float(self.gripper_scale)
+        
+        return scaled_actions
+    
+    def load_action_bounds(self, statistics_path: str):
+        """
+        Load action bounds from statistics file.
+        
+        Args:
+            statistics_path: Path to statistics.yaml file
+        """
+        import yaml
+        with open(statistics_path, 'r') as f:
+            stats = yaml.safe_load(f)
+        
+        self.action_min_bound = torch.tensor(stats['act_min_bound'], device=self.device)
+        self.action_max_bound = torch.tensor(stats['act_max_bound'], device=self.device)
+        
+        print(f"Loaded action bounds: min={self.action_min_bound}, max={self.action_max_bound}")
 
     def reset(self):
         """Reset model state for new rollout."""

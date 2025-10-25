@@ -20,11 +20,17 @@ class DiskDataset(Dataset):
                  ):
         self.ori_path = os.path.join(in_root, task, split)
         print(f'[DiskDataset] Reading data from disk, this might take a while...')
-        ep_npz_names = [int(x.split('_')[1].split('.')[0]) for x in
-                        os.listdir(self.ori_path) if 'episode' in x]
+        print(f'[DiskDataset] Scanning directory: {self.ori_path}')
+        
+        all_files = os.listdir(self.ori_path)
+        episode_files = [x for x in all_files if 'episode' in x]
+        print(f'[DiskDataset] Found {len(episode_files)} episode files out of {len(all_files)} total files')
+        
+        ep_npz_names = [int(x.split('_')[1].split('.')[0]) for x in episode_files]
         ep_npz_names.sort()  # To make sure the order is same across different systems
         self.ep_npz_names = ep_npz_names
         self.target_key = target_key
+        print(f'[DiskDataset] Loaded {len(self.ep_npz_names)} episode indices')
     def __len__(self):
         return len(self.ep_npz_names)
     def __getitem__(self, idx):
@@ -85,7 +91,20 @@ def diskdata_extract(
     # 2. Iterate data
     all_data = []
     start_time = time.time()
-    for idx, data in enumerate(tqdm(train_dataloader)):
+    total_batches = len(train_dataloader)
+    print(f'[diskdata_extract] Starting to process {total_batches} batches with batch_size={bs}')
+    
+    for idx, data in enumerate(tqdm(train_dataloader, desc=f"Processing {split} data")):
+        if idx % 100 == 0:  # Print progress every 100 batches
+            elapsed_time = time.time() - start_time
+            processed_items = idx * bs
+            if elapsed_time > 0:
+                speed = processed_items / elapsed_time
+                eta = (dataset_len - processed_items) / speed if speed > 0 else 0
+                print(f'[Progress] Batch {idx}/{total_batches} ({idx/total_batches*100:.1f}%) - '
+                      f'Processed: {processed_items}/{dataset_len} items - '
+                      f'Speed: {speed:.1f} items/s - ETA: {eta/60:.1f} minutes')
+        
         data = data['data']
         targets = data
         for b_idx in range(targets.shape[0]):
@@ -93,8 +112,10 @@ def diskdata_extract(
             target: np.ndarray = target.cpu().numpy()
             all_data.append(copy.deepcopy(target))
             del target
+    
+    total_time = time.time() - start_time
     print(f'[diskdata_extract] DiskData avg Speed (bs={bs}): '
-          f'{len(all_data) / (time.time() - start_time)}data/s, total={len(all_data)}')
+          f'{len(all_data) / total_time:.1f}data/s, total={len(all_data)}, time={total_time/60:.1f}min')
 
     # 3. Save data
     all_data = np.stack(all_data, axis=0)
@@ -164,16 +185,28 @@ if __name__ == '__main__':
         splits = [opts.in_split]
 
     # start extracting
+    total_combinations = len(tasks) * len(splits)
+    current_combination = 0
+    
+    print(f'[Main] Starting extraction for {total_combinations} task/split combinations:')
     for task in tasks:
         for split in splits:
+            current_combination += 1
+            print(f'[Main] Processing {current_combination}/{total_combinations}: {task}/{split}')
+            
             if opts.out_dir is None:
                 out_dir = str(os.path.join(opts.in_root, task, split, 'extracted'))
                 # i.e {in_root}/{in_task}/{in_split}/extracted/
             else:
                 out_dir = str(os.path.join(opts.out_dir, task, split, 'extracted'))
                 # i.e {out_dir}/{in_task}/{in_split}/extracted/
+            
+            start_time = time.time()
             diskdata_extract(opts.in_root, task, split,
                              opts.extract_key,
                              out_dir,
                              force_overwrite=opts.force,
                              )
+            elapsed_time = time.time() - start_time
+            print(f'[Main] Completed {task}/{split} in {elapsed_time/60:.1f} minutes')
+            print('=' * 80)

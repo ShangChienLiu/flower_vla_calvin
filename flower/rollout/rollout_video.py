@@ -106,7 +106,12 @@ class RolloutVideo:
             rgb_obs: static camera RGB images
         """
         img = rgb_obs.detach().cpu()
-        self.videos[-1] = torch.cat([self.videos[-1], _unnormalize(img)], dim=1)  # shape 1, t, c, h, w
+        # Initialize the video tensor on first frame to avoid shape mismatch on cat
+        if self.videos[-1].numel() == 0:
+            # Expect img to have shape (1, 1, C, H, W); use it directly as (1, t=1, C, H, W)
+            self.videos[-1] = _unnormalize(img)
+        else:
+            self.videos[-1] = torch.cat([self.videos[-1], _unnormalize(img)], dim=1)  # shape 1, t, c, h, w
         self.step_counter += 1
 
     def add_goal_thumbnail(self, goal_img):
@@ -236,31 +241,58 @@ class RolloutVideo:
                 video = video.unsqueeze(0)
             video = np.clip(video.numpy() * 255, 0, 255).astype(np.uint8)
 
-            mpy = wandb.util.get_module(
-                "moviepy.editor",
-                required='wandb.Video requires moviepy and imageio when passing raw data.  Install with "pip install moviepy imageio"',
-            )
+            # Prepare tensor in shape (t, h, w, c)
             tensor = self._prepare_video(video)
             # Resize tensor if resolution scale is not 1.0
             if self.resolution_scale != 1.0:
                 tensor = self._resize_video(tensor)
             _, _height, _width, _channels = tensor.shape
-            
-            if save_as_video:
-            # encode sequence of images into gif string
-                clip = mpy.ImageSequenceClip(list(tensor), fps=30)
-            else:
-                clip = mpy.ImageSequenceClip(list(tensor), fps=20)
 
             tag = tag.replace("/", "_")
             if save_as_video:
                 filename = str(self.save_dir / f"{tag}_{global_step}.mp4")
             else:
                 filename = self.save_dir / f"{tag}_{global_step}.gif"
-            if save_as_video:
-                clip.write_videofile(filename, codec='libx264', bitrate="5000k")  # You can adjust the bitrate as needed
-            else:
-                clip.write_gif(filename, logger=None)
+
+            # Try MoviePy first
+            try:
+                mpy = wandb.util.get_module(
+                    "moviepy.editor",
+                    required='wandb.Video requires moviepy and imageio when passing raw data.  Install with "pip install moviepy imageio"',
+                )
+                if save_as_video:
+                    clip = mpy.ImageSequenceClip(list(tensor), fps=30)
+                    clip.write_videofile(filename, codec='libx264', bitrate="5000k")
+                else:
+                    clip = mpy.ImageSequenceClip(list(tensor), fps=20)
+                    # Prefer imageio backend to avoid ImageMagick hangs
+                    clip.write_gif(filename, program="imageio", logger=None)
+            except Exception as e:
+                # Fallback to PIL-based GIF writer (no extra deps)
+                try:
+                    if save_as_video:
+                        # Fallback cannot write mp4; switch to GIF
+                        filename = self.save_dir / f"{tag}_{global_step}.gif"
+                    frames = [Image.fromarray(frame) for frame in tensor]
+                    if len(frames) > 0:
+                        frames[0].save(
+                            filename,
+                            save_all=True,
+                            append_images=frames[1:],
+                            duration=int(1000 / (30 if save_as_video else 20)),
+                            loop=0,
+                        )
+                    else:
+                        log.warning("No frames to write for video '%s'", tag)
+                except Exception as e2:
+                    log.warning(f"Failed to write video for {tag} via MoviePy ({e}) and PIL fallback ({e2}).")
+                    continue
+
+            # Emit a helpful log so users know where files are written
+            try:
+                log.info(f"Saved rollout video to {filename}")
+            except Exception:
+                pass
     
     def save_frames_to_subfolder(self, n, rollout_index):
         # Ensure n is a valid number

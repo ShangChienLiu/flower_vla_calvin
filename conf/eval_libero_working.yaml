@@ -1,0 +1,38 @@
+# @package _global_
+# Libero Model Evaluation - Current Trained Model
+
+defaults:
+  - eval_libero
+  - _self_
+
+eval_cfg_overwrite:
+  datamodule:
+    datasets:
+      lang_dataset:
+        lang_folder: lang_annotations
+  model:
+    num_sampling_steps: 4
+
+task_embedding_format: clip
+log_dir: /homeL/1sliu/dataHDD/1sliu/flower_vla_calvin/flower/logs/evaluation/libero/
+dataset_path: /dataHDD/1sliu/1sliu/flower_vla_calvin/LIBERO/libero/libero/../datasets
+
+# Path to the current trained Libero model
+train_folder: /homeL/1sliu/dataHDD/1sliu/flower_vla_calvin/flower/logs/libero/libero_09-09-34
+checkpoint: /homeL/1sliu/dataHDD/1sliu/flower_vla_calvin/flower/logs/libero/libero_09-09-34/seed_42/saved_models/epoch=09_eval_lh/avg_seq_len=0.10.ckpt
+device: 1  # GPU device
+num_videos: 0  # No videos for faster evaluation
+debug: False
+
+log_wandb: True
+wandb_entity: shangchi-carnegie-mellon-university
+
+# Evaluation parameters
+num_sequences: 2  # Reduced for debugging
+max_steps: 520
+n_eval: 5  # Reduced for debugging
+num_sampling_steps: 4
+multistep: 10
+debug: False  # Disable debug mode to avoid display issues
+
+benchmark_name: libero_10

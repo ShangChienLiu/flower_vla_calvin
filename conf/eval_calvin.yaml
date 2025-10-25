@@ -7,23 +7,76 @@ eval_cfg_overwrite:
     datasets:
       lang_dataset:
         lang_folder: lang_annotations
+    transforms:
+      train:
+        rgb_static:
+        - _target_: torchvision.transforms.Resize
+          size: 224
+          antialias: True
+        - _target_: flower.utils.transforms.RandomShiftsAug
+          pad: 10
+        - _target_: flower.utils.transforms.ScaleImageTensor
+        - _target_: torchvision.transforms.Normalize
+          mean: [0.48145466, 0.4578275, 0.40821073]
+          std: [0.26862954, 0.26130258, 0.27577711]
+        rgb_gripper:
+        - _target_: torchvision.transforms.Resize
+          size: 224
+          antialias: True
+        - _target_: flower.utils.transforms.RandomShiftsAug
+          pad: 4
+        - _target_: flower.utils.transforms.ScaleImageTensor
+        - _target_: torchvision.transforms.Normalize
+          mean: [0.48145466, 0.4578275, 0.40821073]
+          std: [0.26862954, 0.26130258, 0.27577711]
+      val:
+        rgb_static:
+        - _target_: torchvision.transforms.Resize
+          size: 224
+          antialias: True
+        - _target_: flower.utils.transforms.ScaleImageTensor
+        - _target_: torchvision.transforms.Normalize
+          mean: [0.48145466, 0.4578275, 0.40821073]
+          std: [0.26862954, 0.26130258, 0.27577711]
+        rgb_gripper:
+        - _target_: torchvision.transforms.Resize
+          size: 224
+          antialias: True
+        - _target_: flower.utils.transforms.ScaleImageTensor
+        - _target_: torchvision.transforms.Normalize
+          mean: [0.48145466, 0.4578275, 0.40821073]
+          std: [0.26862954, 0.26130258, 0.27577711]
   model:
     num_sampling_steps: ${num_sampling_steps}
+    use_relative_action_scaling: ${use_relative_action_scaling}
+    pos_scale: ${pos_scale}
+    rot_scale: ${rot_scale}
+    gripper_scale: ${gripper_scale}
 
-train_folder: /home/hk-project-sustainebot/ft4740/code/flower_vla_calvin/logs/best_checkpoints/calvin_abcd/.hydra/config.yaml
-checkpoint: /home/hk-project-sustainebot/ft4740/code/flower_vla_calvin/logs/best_checkpoints/calvin_abcd/seed_342/avg_seq_len=4.72.ckpt
-device: 0
+# Path to the successful trained Calvin model
+train_folder: /homeL/1sliu/dataHDD/1sliu/flower_vla_calvin/flower/logs/calvin/calvin_09-00-55_seed242/.hydra/config.yaml
+checkpoint: /homeL/1sliu/dataHDD/1sliu/flower_vla_calvin/flower/logs/calvin/calvin_09-00-55_seed242/seed_242/saved_models/epoch=09_eval_lh/avg_seq_len=1.30.ckpt
+device: 1 # GPU device
 
+# Dataset and evaluation settings
+log_dir: /homeL/1sliu/dataHDD/1sliu/flower_vla_calvin/flower/logs/evaluation/calvin/
+dataset_path: /homeL/1sliu/dataHDD/1sliu/flower_vla_calvin/calvin_env/dataset/task_ABC_D
+num_videos: 0  # No videos for faster evaluation
 
-log_dir: /home/hk-project-sustainebot/ft4740/code/flower_vla_calvin/logs/
-dataset_path: /home/hk-project-robolear/ft4740/code/calvin_d_old/dataset/task_D_D
-num_videos: 30
-debug: False
-
+# Wandb logging
 log_wandb: True
-wandb_entity: bennoq
+wandb_entity: shangchi-carnegie-mellon-university
 
-num_sequences: 100
-ep_len: 360
-num_sampling_steps: 4
-multistep: 10
+# Evaluation parameters
+num_sequences: 1000  # Number of sequences to evaluate
+ep_len: 360  # Episode length
+num_sampling_steps: 4  # Number of sampling steps
+multistep: 10  # Multistep parameter
+debug: False  # Disable debug mode to avoid display issues
+log_io: True  # Enable to log observation/action summaries each step
+
+# Relative action scaling controls (for CALVIN)
+use_relative_action_scaling: false
+pos_scale: 1.0
+rot_scale: 1.0
+gripper_scale: 1.0

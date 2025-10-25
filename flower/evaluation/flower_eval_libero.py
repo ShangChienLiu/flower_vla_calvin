@@ -394,9 +394,18 @@ def main(cfg):
     )
 
     model = model.to(cfg.device)
+    
+    # Using relative actions with CALVIN format (no action bounds needed)
+    print("Using CALVIN relative action format with proper scaling")
+    
     model.eval()
 
-    log_dir = get_log_dir(cfg.log_dir)
+    # Force use of configured log_dir instead of Hydra's automatic output directory
+    log_dir = Path(cfg.log_dir)
+    os.makedirs(log_dir, exist_ok=True)
+    log_dir = log_dir / "logs" / time.strftime("%Y-%m-%d_%H-%M-%S")
+    os.makedirs(log_dir, exist_ok=False)
+    print(f"logging to {log_dir}")
     transforms = hydra.utils.instantiate(dm.transforms)
 
     eval_libero = EvaluateLibero(

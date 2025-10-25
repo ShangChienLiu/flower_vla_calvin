@@ -1,0 +1,37 @@
+# @package _global_
+# Calvin Model Evaluation Template
+# Usage: Replace {TRAIN_FOLDER} and {CHECKPOINT} with actual paths
+
+defaults:
+  - eval_calvin
+  - _self_
+
+eval_cfg_overwrite:
+  datamodule:
+    datasets:
+      lang_dataset:
+        lang_folder: lang_annotations
+  model:
+    num_sampling_steps: ${num_sampling_steps}
+
+# Path to the trained model - REPLACE THESE PATHS
+train_folder: {TRAIN_FOLDER}
+checkpoint: {CHECKPOINT}
+device: 0  # GPU device (0 or 1)
+
+# Dataset and evaluation settings
+log_dir: /homeL/1sliu/dataHDD/1sliu/flower_vla_calvin/flower/logs/evaluation/calvin/
+dataset_path: /homeL/1sliu/dataHDD/1sliu/flower_vla_calvin/calvin_env/dataset/task_D_D
+num_videos: 0  # No videos for faster evaluation
+
+# Wandb logging
+log_wandb: True
+wandb_entity: shangchi-carnegie-mellon-university
+
+# Evaluation parameters
+num_sequences: 100  # Number of sequences to evaluate
+ep_len: 360  # Episode length
+num_sampling_steps: 4  # Number of sampling steps
+multistep: 10  # Multistep parameter
+debug: False
+log_io: False

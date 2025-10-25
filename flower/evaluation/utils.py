@@ -328,8 +328,9 @@ def load_mode_from_safetensor(
     if 'ckpt_path' in load_cfg:
         del load_cfg['ckpt_path']
     
-    # Set the pretrained model path
+    # Set the pretrained model path and ensure weights are loaded
     load_cfg["pretrained_model_path"] = str(ckpt_path)
+    load_cfg["load_pretrained"] = True
     
     # Instantiate the model
     model = hydra.utils.instantiate(load_cfg)

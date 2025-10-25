@@ -1,0 +1,36 @@
+# @package _global_
+# Calvin Model Evaluation - Current Trained Model
+
+defaults:
+  - eval_calvin
+  - _self_
+
+# No eval_cfg_overwrite needed - everything is inherited from base config
+
+# Path to the current trained Calvin model
+train_folder: /homeL/1sliu/dataHDD/1sliu/flower_vla_calvin/flower/logs/calvin/runs/2025-10-21/12-30-26_seed242/.hydra/config.yaml
+checkpoint: /homeL/1sliu/dataHDD/1sliu/flower_vla_calvin/flower/logs/calvin/runs/2025-10-21/12-30-26_seed242/seed_242/saved_models/epoch=04_eval_lh/avg_seq_len=0.10.ckpt
+device: 1 # GPU device
+
+# Dataset and evaluation settings
+log_dir: /homeL/1sliu/dataHDD/1sliu/flower_vla_calvin/flower/logs/evaluation/calvin/
+dataset_path: /homeL/1sliu/dataHDD/1sliu/flower_vla_calvin/calvin_env/dataset/task_ABC_D
+num_videos: 0  # No videos for faster evaluation
+
+# Wandb logging
+log_wandb: True
+wandb_entity: shangchi-carnegie-mellon-university
+
+# Evaluation parameters
+num_sequences: 1000  # Reduced for debugging
+ep_len: 360  # Episode length
+num_sampling_steps: 4  # Number of sampling steps
+multistep: 10  # Multistep parameter
+debug: False  # Disable debug mode to avoid display issues
+log_io: True  # Enable to log observation/action summaries each step
+
+# Relative action scaling controls (for CALVIN)
+use_relative_action_scaling: false
+pos_scale: 1.0
+rot_scale: 1.0
+gripper_scale: 1.0
